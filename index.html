@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>信封列印工具</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:"Microsoft JhengHei",sans-serif; background:#f5f5f5; }
+
+/* ===== 表單 ===== */
+.form-wrap { max-width:700px; margin:20px auto; padding:0 16px; }
+h1 { text-align:center; font-size:22px; margin-bottom:16px; }
+.card {
+  background:#fff; border-radius:8px; padding:20px; margin-bottom:12px;
+  box-shadow:0 1px 4px rgba(0,0,0,.1);
+}
+.card h2 { font-size:15px; color:#555; margin-bottom:10px; border-bottom:1px solid #eee; padding-bottom:6px; }
+.row { display:flex; gap:10px; margin-bottom:8px; }
+.field { flex:1; display:flex; flex-direction:column; }
+.field label { font-size:13px; font-weight:600; color:#666; margin-bottom:2px; }
+.field input, .field select { padding:7px 10px; border:1px solid #ccc; border-radius:4px; font-size:15px; }
+.field input:focus { outline:none; border-color:#1976d2; }
+.zip-display { font-size:13px; color:#2e7d32; margin-top:3px; }
+.zip-display.empty { color:#e65100; }
+.actions { text-align:center; margin:16px 0 24px; }
+.btn-print {
+  background:#d32f2f; color:#fff; border:none; border-radius:6px;
+  padding:12px 40px; font-size:17px; font-weight:600; cursor:pointer;
+}
+.btn-print:hover { background:#b71c1c; }
+.size-row { margin-bottom:12px; text-align:center; }
+.size-row label { font-size:13px; margin-right:6px; }
+.size-row select { padding:4px 8px; font-size:13px; }
+
+/* ===== 信封 ===== */
+.preview-area { display:flex; justify-content:center; margin:0 auto 30px; padding:10px; overflow:auto; }
+
+.envelope {
+  position:relative; background:#fff; box-shadow:0 2px 12px rgba(0,0,0,.15);
+  font-family:"DFKai-SB","BiauKai","KaiTi","PMingLiU",serif;
+}
+.envelope.sz-standard { width:120mm; height:220mm; }
+.envelope.sz-large    { width:162mm; height:229mm; }
+.envelope.sz-b5       { width:176mm; height:250mm; }
+
+/* --- 郵遞區號格 (3+3) --- */
+.pbox-wrap { display:flex; align-items:center; }
+.pbox {
+  width:7mm; height:9mm; border:0.4mm solid #cc0000;
+  display:flex; align-items:center; justify-content:center;
+  font-size:15pt; font-family:"Times New Roman",serif; color:#333;
+  margin-left:-0.4mm;
+}
+.pbox:first-child { margin-left:0; }
+.pgap { width:3mm; }
+.postal-recv { position:absolute; top:10mm; right:10mm; }
+.postal-send { position:absolute; bottom:10mm; left:8mm; }
+
+/* --- 三等份欄位 --- */
+.col {
+  position:absolute; top:0; bottom:0;
+  display:flex; flex-direction:row;
+  align-items:center;   /* 水平置中（在直書模式下是上下置中） */
+  justify-content:center; /* 垂直置中 */
+  padding:28mm 0;
+}
+.col-right  { right:0;      width:33.33%; align-items:flex-start; padding-top:30mm; }
+.col-center { left:33.33%;  width:33.33%; }
+.col-left   { left:0;       width:33.33%; }
+
+/* 直書 */
+.vtext {
+  writing-mode:vertical-rl; text-orientation:upright;
+  white-space:nowrap;
+}
+
+/* 收件人地址 (右欄，加大字體) */
+.recv-addr { font-size:16pt; color:#333; letter-spacing:3pt; }
+.sz-standard .recv-addr { font-size:14pt; }
+
+/* 收件人姓名 (中欄，大字，絕對置中) */
+.recv-name-wrap { position:relative; }
+.recv-name { font-size:24pt; font-weight:bold; color:#000; letter-spacing:4pt; }
+.sz-standard .recv-name { font-size:20pt; }
+
+/* 收件人部門 (中欄，姓名左側) */
+.recv-dept { font-size:18pt; color:#333; letter-spacing:3pt; margin-right:6mm; }
+.sz-standard .recv-dept { font-size:15pt; }
+
+/* 收件人電話 (姓名左側，橫書) */
+.recv-phone {
+  writing-mode:horizontal-tb; text-orientation:mixed;
+  font-size:12pt; color:#333; letter-spacing:0;
+  white-space:nowrap;
+  position:absolute; right:100%; top:50%;
+  transform:translateY(-50%) rotate(90deg);
+  transform-origin:center center;
+  margin-right:0;
+}
+.recv-phone:empty { display:none; }
+.sz-standard .recv-phone { font-size:10pt; }
+
+/* 寄件人 (左欄，偏下) */
+.col-left {
+  align-items:flex-end;     /* 靠下 */
+  justify-content:center;
+  padding-bottom:22mm;
+  padding-top:30mm;
+}
+.sender-addr { font-size:14pt; color:#333; letter-spacing:2pt; }
+.sender-name { font-size:14pt; color:#333; letter-spacing:2pt; margin-right:4mm; }
+.sz-standard .sender-addr, .sz-standard .sender-name { font-size:12pt; }
+
+/* ===== 裁切線 ===== */
+.crop-marks { display:none; }
+@media print {
+  body { background:none; }
+  .form-wrap, .actions, h1, .size-row { display:none !important; }
+  .preview-area { padding:0; margin:0; display:flex; justify-content:center; align-items:center; width:210mm; height:297mm; }
+  .envelope { box-shadow:none; margin:0; overflow:visible; }
+  @page { size:A4; margin:0; }
+
+  /* 內縮 15mm（每邊1.5cm，總共退縮3cm） */
+  .envelope.sz-standard { width:90mm;  height:190mm; }
+  .envelope.sz-large    { width:132mm; height:199mm; }
+  .envelope.sz-b5       { width:146mm; height:220mm; }
+
+  /* 裁切線 */
+  .crop-marks {
+    display:block; position:absolute;
+    top:0; left:0; right:0; bottom:0;
+    pointer-events:none;
+  }
+  .crop-marks .mark {
+    position:absolute; background:#000;
+  }
+  /* 水平線 */
+  .crop-marks .mark.h { width:8mm; height:0.2mm; }
+  /* 垂直線 */
+  .crop-marks .mark.v { width:0.2mm; height:8mm; }
+  /* 四角定位 */
+  .mark.tl-h { top:-4mm; left:0; }
+  .mark.tl-v { top:0; left:-4mm; }
+  .mark.tr-h { top:-4mm; right:0; }
+  .mark.tr-v { top:0; right:-4mm; }
+  .mark.bl-h { bottom:-4mm; left:0; }
+  .mark.bl-v { bottom:0; left:-4mm; }
+  .mark.br-h { bottom:-4mm; right:0; }
+  .mark.br-v { bottom:0; right:-4mm; }
+}
+</style>
+</head>
+<body>
+
+<div class="form-wrap">
+  <h1>信封列印工具</h1>
+
+  <div class="size-row">
+    <label>信封尺寸：</label>
+    <select id="envSize" onchange="updatePreview()">
+      <option value="large" selected>中式大信封 (162×229mm)</option>
+      <option value="standard">中式標準信封 (120×220mm)</option>
+      <option value="b5">B5 信封 (176×250mm)</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <h2>收件人</h2>
+    <div class="row">
+      <div class="field">
+        <label>姓名 / 機關</label>
+        <input id="rName" placeholder="例：周東穎" oninput="updatePreview()">
+      </div>
+      <div class="field" style="flex:.5">
+        <label>部門（選填）</label>
+        <input id="rDept" placeholder="例：違建科" oninput="updatePreview()">
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>地址</label>
+        <input id="rAddr" placeholder="例：桃園市中壢區溪州街261巷8號10樓" oninput="onAddrChange('r')">
+      </div>
+      <div class="field" style="flex:.5">
+        <label>電話（選填）</label>
+        <input id="rPhone" placeholder="例：0918750666" oninput="updatePreview()">
+      </div>
+    </div>
+    <div id="rZipRow" class="zip-display empty">輸入地址後自動帶入郵遞區號</div>
+  </div>
+
+  <div class="card">
+    <h2>寄件人</h2>
+    <div class="row">
+      <div class="field" style="flex:.4">
+        <label>姓名</label>
+        <input id="sName" value="張特助" oninput="updatePreview()">
+      </div>
+      <div class="field">
+        <label>地址</label>
+        <input id="sAddr" value="新北市三重區平安街59號" oninput="onAddrChange('s')">
+      </div>
+    </div>
+    <div id="sZipRow" class="zip-display empty">查詢中...</div>
+  </div>
+
+  <div class="actions">
+    <button class="btn-print" onclick="doPrint()">列印信封</button>
+  </div>
+</div>
+
+<!-- ===== 信封預覽 ===== -->
+<div class="preview-area">
+  <div class="envelope sz-large" id="envelope">
+    <!-- 裁切線（列印時才顯示） -->
+    <div class="crop-marks">
+      <div class="mark h tl-h"></div><div class="mark v tl-v"></div>
+      <div class="mark h tr-h"></div><div class="mark v tr-v"></div>
+      <div class="mark h bl-h"></div><div class="mark v bl-v"></div>
+      <div class="mark h br-h"></div><div class="mark v br-v"></div>
+    </div>
+
+    <!-- 收件人郵遞區號 (右上, 3+3) -->
+    <div class="postal-recv">
+      <div class="pbox-wrap">
+        <div class="pbox" id="rp1"></div>
+        <div class="pbox" id="rp2"></div>
+        <div class="pbox" id="rp3"></div>
+        <div class="pgap"></div>
+        <div class="pbox" id="rp4"></div>
+        <div class="pbox" id="rp5"></div>
+        <div class="pbox" id="rp6"></div>
+      </div>
+    </div>
+
+    <!-- 右欄：收件人地址 -->
+    <div class="col col-right">
+      <div class="vtext recv-addr" id="envRecvAddr"></div>
+    </div>
+
+    <!-- 中欄：收件人姓名 + 部門 + 電話 -->
+    <div class="col col-center">
+      <div class="vtext recv-dept" id="envRecvDept"></div>
+      <div class="recv-name-wrap">
+        <div class="vtext recv-name" id="envRecvName"></div>
+        <div class="recv-phone" id="envRecvPhone"></div>
+      </div>
+    </div>
+
+    <!-- 左欄：寄件人 -->
+    <div class="col col-left">
+      <div class="vtext sender-name" id="envSenderName"></div>
+      <div class="vtext sender-addr" id="envSenderAddr"></div>
+    </div>
+
+    <!-- 寄件人郵遞區號 (左下, 3+3) -->
+    <div class="postal-send">
+      <div class="pbox-wrap">
+        <div class="pbox" id="sp1"></div>
+        <div class="pbox" id="sp2"></div>
+        <div class="pbox" id="sp3"></div>
+        <div class="pgap"></div>
+        <div class="pbox" id="sp4"></div>
+        <div class="pbox" id="sp5"></div>
+        <div class="pbox" id="sp6"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* 半形→全形 */
+function fw(s){
+  return s.replace(/[0-9]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xFEE0));
+}
+
+/* 暫存郵遞區號 (6碼) */
+let rZip='', sZip='';
+
+/* 呼叫 zip5.5432.tw API 查詢完整郵遞區號 */
+let addrTimer = {};
+function onAddrChange(who){
+  const addr = document.getElementById(who==='r'?'rAddr':'sAddr').value.trim();
+  const row = document.getElementById(who==='r'?'rZipRow':'sZipRow');
+
+  if(!addr){
+    if(who==='r') rZip=''; else sZip='';
+    row.textContent = '輸入地址後自動帶入郵遞區號';
+    row.className = 'zip-display empty';
+    updatePreview();
+    return;
+  }
+
+  row.textContent = '查詢中...';
+  row.className = 'zip-display empty';
+
+  /* 防抖：停止輸入 400ms 後才查詢 */
+  clearTimeout(addrTimer[who]);
+  addrTimer[who] = setTimeout(()=>{
+    /* 地址正規化：常見字元修正 */
+    let normalized = addr.replace(/台/g,'臺');
+    /* 常見混淆字修正 */
+    const charFixes = [['溪州','溪洲'],['頭份','頭份'],['板橋','板橋']];
+    charFixes.forEach(([from,to])=>{ normalized = normalized.replace(new RegExp(from,'g'), to); });
+
+    /* 嘗試查詢：先完整地址，失敗再去掉樓層 */
+    const variants = [normalized];
+    const noFloor = normalized.replace(/\d+[樓F].*$/,'');
+    if(noFloor !== normalized) variants.push(noFloor);
+
+    tryLookup(variants, 0, who, row);
+  }, 400);
+}
+
+function tryLookup(variants, idx, who, row){
+  if(idx >= variants.length){
+    if(who==='r') rZip=''; else sZip='';
+    row.textContent = '查無郵遞區號，請確認地址含完整路街門牌';
+    row.className = 'zip-display empty';
+    updatePreview();
+    return;
+  }
+  const url = 'https://zip5.5432.tw/zip5json.py?adrs='+encodeURIComponent(variants[idx]);
+  fetch(url)
+    .then(r=>r.json())
+    .then(data=>{
+      const zip6 = data.zipcode6 || '';
+      const zip5 = data.zipcode || '';
+      const zip = zip6 || zip5;
+      if(zip){
+        if(who==='r') rZip=zip; else sZip=zip;
+        row.textContent = '郵遞區號：'+zip.slice(0,3)+'-'+zip.slice(3)+(zip6?' (3+3新制)':' (3+2)');
+        row.className = 'zip-display';
+        updatePreview();
+      } else {
+        tryLookup(variants, idx+1, who, row);
+      }
+    })
+    .catch(()=>{
+      row.textContent = 'API 查詢失敗，請檢查網路';
+      row.className = 'zip-display empty';
+    });
+}
+
+function fillBoxes(prefix, zip){
+  for(let i=1;i<=6;i++){
+    document.getElementById(prefix+i).textContent = (zip && zip[i-1]) || '';
+  }
+}
+
+function updatePreview(){
+  const env = document.getElementById('envelope');
+  env.className = 'envelope sz-'+document.getElementById('envSize').value;
+
+  const rName = document.getElementById('rName').value;
+  const rDept = document.getElementById('rDept').value;
+  const rPhone = document.getElementById('rPhone').value;
+  const rAddr = document.getElementById('rAddr').value;
+  const sName = document.getElementById('sName').value;
+  const sAddr = document.getElementById('sAddr').value;
+
+  /* 收件人姓名 + 收 */
+  if(rDept){
+    document.getElementById('envRecvName').textContent = fw(rName);
+    document.getElementById('envRecvDept').textContent = fw(rDept)+'\u3000收';
+  } else {
+    document.getElementById('envRecvName').textContent = rName ? fw(rName)+'收' : '';
+    document.getElementById('envRecvDept').textContent = '';
+  }
+
+  /* 電話（橫書+括號） */
+  document.getElementById('envRecvPhone').textContent = rPhone ? '('+rPhone+')' : '';
+
+  /* 地址 */
+  document.getElementById('envRecvAddr').textContent = fw(rAddr);
+
+  /* 寄件人 */
+  document.getElementById('envSenderName').textContent = sName ? fw(sName)+'寄' : '';
+  document.getElementById('envSenderAddr').textContent = fw(sAddr);
+
+  /* 郵遞區號格 (6格) */
+  fillBoxes('rp', rZip);
+  fillBoxes('sp', sZip);
+}
+
+function doPrint(){
+  window.print();
+}
+
+/* 初始載入：查詢預設寄件人地址的郵遞區號 */
+onAddrChange('s');
+updatePreview();
+</script>
+</body>
+</html>
